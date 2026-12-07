@@ -1,0 +1,69 @@
+== full verify start; runtime=/workspace/.runtime/full-verify; base=http://127.0.0.1:8011; python=/workspace/.venv/bin/python
+[PASS] 代1 服务启动 /healthz ok  ::  pid=641
+[PASS] healthz 200 且 status=ok  ::  http=200
+[PASS] /docs Swagger 页面可访问  ::  http=200 bytes=1032
+[PASS] /openapi.json 暴露全部核心路由  ::  missing=[]
+[PASS] 上传文本原件 200  ::  http=200 body={"ok":true,"path":"e2e-1207215353-495da1/notes/hello.txt","top_dir":"e2e-1207215353-495da1","size":37,"sha256":"1feaa4b80c08dbdefee05118a296a927c2715424e642dbdbb0d6d67e540e7519","replaced":false,"revo
+[PASS] 上传返回 size/sha256 正确  ::  size=37 sha=1feaa4b80c08dbdefee05118a296a927c2715424e642dbdbb0d6d67e540e7519
+[PASS] 首次上传 replaced=false
+[PASS] 上传二进制原件（/api/upload 别名）200  ::  http=200
+[PASS] 按路径 POST /api/handles 领取句柄  ::  http=200 handle=ph_E0MFDnpGuE2...
+[PASS] GET /api/handles/by-path 领取二进制句柄  ::  http=200
+[PASS] 凭句柄下载文本内容逐字节一致  ::  http=200 bytes=37
+[PASS] 下载响应带附件文件名  ::  attachment; filename="hello.txt"
+[PASS] 短别名 /download/{h} 下载二进制逐字节一致  ::  http=200 bytes=4096
+[PASS] 不存在路径领句柄返回 404 PATH_NOT_FOUND  ::  http=404
+[PASS] 顶层目录改名 200  ::  http=200 body={"journal_id":1,"old_name":"e2e-1207215353-495da1","new_name":"e2e-1207215353-495da1-renamed","handles_updated":2,"message":"顶层目录已改名；原有句柄继续有效"}
+[PASS] 改名后 /api/paths 只认盘上实际新名  ::  tops=['e2e-1207215353-495da1-renamed']
+[PASS] 改名后原文本句柄仍可下载且内容一致  ::  http=200
+[PASS] 改名后原二进制句柄仍可下载且内容一致  ::  http=200
+[PASS] 句柄状态查询显示 active 且路径提示已随改名更新  ::  status=active path=e2e-1207215353-495da1-renamed/notes/hello.txt
+[PASS] 改名不存在的顶层目录 → 404 TOP_DIR_NOT_FOUND  ::  http=404
+[PASS] 新旧同名 → 400 RENAME_SAME_NAME
+[PASS] 含 / 或 .. 的目录名被拒  ::  http=400
+[PASS] 旧顶层名腾出后可在旧路径上传新文件  ::  http=200 body={"ok":true,"path":"e2e-1207215353-495da1/new-file-at-freed-path.txt","top_dir":"e2e-1207215353-495da1","size":29,"sha256":"74cbb9a083467a67253f6f91ea8598f1a03d6
+[PASS] 旧路径新文件可领句柄并下载  ::  http=200
+[PASS] 盘上同时存在新名目录与重新占用的旧名目录  ::  tops=['e2e-1207215353-495da1', 'e2e-1207215353-495da1-renamed']
+[PASS] 替换演练：首次上传
+[PASS] 替换前旧句柄可下载
+[PASS] 同路径同内容替换 200 且 replaced=true  ::  http=200 replaced=True revoked=1
+[PASS] 替换响应报告作废了至少 1 个旧句柄  ::  revoked_handles=1
+[PASS] 【关键】内容相同，旧句柄仍报失效（410 HANDLE_REVOKED）  ::  http=410 code=HANDLE_REVOKED body={"error":{"code":"HANDLE_REVOKED","message":"句柄已失效（replaced_at_same_path）；请按当前路径重新领取句柄"}}
+[PASS] 旧句柄查询状态为 revoked  ::  http=200 status=revoked
+[PASS] 替换后新句柄可下载相同内容（新世代）  ::  http=200
+[PASS] 异内容再次替换 200
+[PASS] 第二次替换后上一代句柄同样 410  ::  http=410
+[PASS] 最新句柄下载到最新内容
+[PASS] 路径穿越上传被拒（400/422）  ::  http=400
+[PASS] 绝对路径领句柄被拒  ::  http=400
+[PASS] 审计接口返回操作记录  ::  http=200
+-- functional suite: 37/37 passed
+[PASS] 场景A 准备：句柄已领取  ::  ph_uokbEWuXjMgo5fK
+[PASS] 崩溃钩子(after_fs_rename) 进程被 SIGKILL、连接中断  ::  RemoteProtocolError
+[PASS] 场景A 进程以 SIGKILL(rc=-9) 退出  ::  returncode=-9
+[PASS] 场景A 盘上旧目录名已不存在
+[PASS] 场景A 盘上实际生效的是新目录名
+[PASS] 场景A 改名后的原件字节完好
+[PASS] 场景A 重启后 /healthz 报告恢复决策 finalized_effective_rename  ::  [{"journal_id": 2, "decision": "finalized_effective_rename", "old_name": "crash-mid", "new_name": "crash-mid-renamed", "handles_updated": 1}]
+[PASS] 场景A 重启后路径访问按盘上新名提供  ::  tops 含 crash-*: ['crash-mid-renamed']
+[PASS] 场景A 仍在的原件可凭原句柄下载且内容一致  ::  http=200 bytes=532
+[PASS] 场景A 按新路径领新句柄亦可下载  ::  http=200
+[PASS] 场景A journal 最终状态 done  ::  [{"id": 2, "old_name": "crash-mid", "new_name": "crash-mid-renamed", "state": "done"}]
+[PASS] 场景A 原句柄在库中仍 active 且路径已改写为新名  ::  [{"handle": "ph_uokbEWuXjMgo5fKGVQsujCsxlfkXrNRE", "path": "crash-mid-renamed/sub/original.bin", "status": "active", "reason": null}]
+[PASS] 崩溃钩子(after_journal) 进程被 SIGKILL、连接中断  ::  RemoteProtocolError
+[PASS] 场景B 进程以 SIGKILL(rc=-9) 退出  ::  returncode=-9
+[PASS] 场景B 盘上旧目录仍在（rename 未执行）
+[PASS] 场景B 盘上新目录不存在
+[PASS] 场景B 重启后恢复决策 aborted_before_rename  ::  [{"journal_id": 3, "decision": "aborted_before_rename", "old_name": "crash-pre", "new_name": "crash-pre-renamed"}]
+[PASS] 场景B 重启后仍按旧名提供路径访问  ::  crash tops=['crash-mid-renamed', 'crash-pre']
+[PASS] 场景B 原句柄下载旧路径原件成功  ::  http=200
+[PASS] 场景B 恢复后正常改名可用  ::  http=200 {'journal_id': 4, 'old_name': 'crash-pre', 'new_name': 'crash-pre-ok', 'handles_updated': 1, 'message': '顶层目录已改名；原有句柄继续有效'}
+[PASS] 场景B 恢复后改名，原句柄依旧有效  ::  http=200
+[PASS] 场景C 外部 SIGKILL 终止进程  ::  rc=-9
+[PASS] 场景C 重启后服务正常  ::  pid=659
+[PASS] 场景C 重启后原句柄仍读到原件  ::  http=200
+[PASS] 场景C 重启后盘上目录树完整
+
+== FULL VERIFY SUMMARY: 63 passed, 0 failed, 63 total ==
+summary written: /workspace/.runtime/full-verify/summary.json
+server logs: /workspace/.runtime/full-verify/logs

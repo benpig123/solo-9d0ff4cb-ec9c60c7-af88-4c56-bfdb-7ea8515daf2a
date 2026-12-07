@@ -1,0 +1,22 @@
+2026-12-07 21:53:54,947 INFO pickup.storage: storage ready: data_dir=/workspace/.runtime/full-verify/volume archive_root=/workspace/.runtime/full-verify/volume/archive db=/workspace/.runtime/full-verify/volume/state/pickup.db
+INFO:     Started server process [647]
+INFO:     Waiting for application startup.
+2026-12-07 21:53:55,064 INFO pickup.api: pickup service starting: data_dir=/workspace/.runtime/full-verify/volume test_hooks=True pid=647
+2026-12-07 21:53:55,066 WARNING pickup.storage: startup recovery #2: disk shows 'crash-mid' -> 'crash-mid-renamed' effective; finalized, 1 handle path(s) rewritten
+2026-12-07 21:53:55,066 INFO pickup.api: startup recovery produced 1 action(s)
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8011 (Press CTRL+C to quit)
+INFO:     127.0.0.1:43192 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43196 - "GET /api/paths HTTP/1.1" 200 OK
+2026-12-07 21:53:55,548 INFO pickup.api: download handle=ph_uokbEWuXjMgo5fKGVQsujCsxlfkXrNRE -> /workspace/.runtime/full-verify/volume/archive/crash-mid-renamed/sub/original.bin (532 bytes)
+INFO:     127.0.0.1:43208 - "GET /api/download/ph_uokbEWuXjMgo5fKGVQsujCsxlfkXrNRE HTTP/1.1" 200 OK
+2026-12-07 21:53:55,639 INFO pickup.storage: handle claimed ph_ofFX9WO-aDW56fsKWwK-dFGEbaUCMjJQ -> crash-mid-renamed/sub/original.bin (ino=39720146)
+INFO:     127.0.0.1:43210 - "POST /api/handles HTTP/1.1" 200 OK
+2026-12-07 21:53:55,726 INFO pickup.api: download handle=ph_ofFX9WO-aDW56fsKWwK-dFGEbaUCMjJQ -> /workspace/.runtime/full-verify/volume/archive/crash-mid-renamed/sub/original.bin (532 bytes)
+INFO:     127.0.0.1:43218 - "GET /api/download/ph_ofFX9WO-aDW56fsKWwK-dFGEbaUCMjJQ HTTP/1.1" 200 OK
+2026-12-07 21:53:55,821 INFO pickup.storage: upload ok path=crash-pre/file.txt size=75 sha256=6655cfb59bef replaced=False revoked=0 ino=39720761
+INFO:     127.0.0.1:43230 - "POST /api/uploads HTTP/1.1" 200 OK
+2026-12-07 21:53:55,909 INFO pickup.storage: handle claimed ph_i6dOXnpD1BB1V2Bn0oAzdcKoFPBYtjlr -> crash-pre/file.txt (ino=39720761)
+INFO:     127.0.0.1:43238 - "POST /api/handles HTTP/1.1" 200 OK
+2026-12-07 21:53:55,998 INFO pickup.storage: rename journal #3 prepared: 'crash-pre' -> 'crash-pre-renamed'
+2026-12-07 21:53:55,998 ERROR pickup.storage: TEST CRASH HOOK fired at phase=after_journal journal=#3; sending SIGKILL to self

@@ -1,0 +1,40 @@
+== 等待服务 http://127.0.0.1:8000/healthz ==
+{"status":"ok","service":"pickup-service","version":"1.0.0","data_dir":"/workspace/.runtime/compose-volume","archive_root":"/workspace/.runtime/compose-volume/archive","db_ok":true,"test_hooks":true,"pid":515,"recovery":[]}
+
+== 1) 上传原件到 demo-1207214721/notes/report.txt ==
+{"ok":true,"path":"demo-1207214721/notes/report.txt","top_dir":"demo-1207214721","size":37,"sha256":"8d05ece5659ff51aa1c6c667dc923ec6582a2c32b2a75d166fc62659ac472260","replaced":false,"revoked_handles":0,"ino":39720767}
+
+== 2) 按路径领取句柄 ==
+{"handle":"ph_6csVFRUOv0CbloVz2-YuRLZccX9W8NLB","path":"demo-1207214721/notes/report.txt","size":37,"ino":39720767,"status":"active","created_at":"2026-12-07T21:47:21.380Z","download_url":"/api/download/ph_6csVFRUOv0CbloVz2-YuRLZccX9W8NLB"}
+
+== 3) 凭句柄下载并逐字节比对 ==
+✔ 下载内容与原件一致
+
+== 4) 顶层目录改名 demo-1207214721 -> demo-1207214721-final ==
+{"journal_id":1,"old_name":"demo-1207214721","new_name":"demo-1207214721-final","handles_updated":1,"message":"顶层目录已改名；原有句柄继续有效"}
+
+== 5) 改名后用手里的原句柄再下载 ==
+✔ 改名后原句柄仍读到同一原件
+
+== 6) 旧路径 demo-1207214721 已腾出，放一个新文件 ==
+{"ok":true,"path":"demo-1207214721/new-at-old-path.txt","top_dir":"demo-1207214721","size":34,"sha256":"fbfafd2e311fb0e95976db1f2a576f14a0639f0df60e9ff7b3f4064f854b78ce","replaced":false,"revoked_handles":0,"ino":39720769}
+
+== 7) 在原件当前位置（demo-1207214721-final/notes/report.txt）上传【字节完全相同】的替换件 ==
+{"ok":true,"path":"demo-1207214721-final/notes/report.txt","top_dir":"demo-1207214721-final","size":37,"sha256":"8d05ece5659ff51aa1c6c667dc923ec6582a2c32b2a75d166fc62659ac472260","replaced":true,"revoked_handles":1,"ino":39720770}
+
+== 8) 再用旧句柄下载（期望 HTTP 410 HANDLE_REVOKED） ==
+{"error":{"code":"HANDLE_REVOKED","message":"句柄已失效（replaced_at_same_path）；请按当前路径重新领取句柄"}}
+HTTP_STATUS=410
+
+== 9) 按当前路径重新领句柄并下载 ==
+✔ 新句柄可下载替换件（字节相同，但已是新文件世代，旧句柄失效）
+
+== 10) 盘上实际路径一览（节选） ==
+top_dirs: ['demo-1207214721', 'demo-1207214721-final']
+ - demo-1207214721/new-at-old-path.txt 34
+ - demo-1207214721-final/notes/report.txt 37
+
+==================================================
+演示完成。交互式文档：http://127.0.0.1:8000/docs
+中断-重启演练：.venv/bin/python scripts/full_verify.py
+==================================================

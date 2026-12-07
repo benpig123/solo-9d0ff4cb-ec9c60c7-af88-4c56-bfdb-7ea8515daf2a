@@ -1,0 +1,14 @@
+2026-12-07 21:53:58,165 INFO pickup.storage: storage ready: data_dir=/workspace/.runtime/full-verify/volume archive_root=/workspace/.runtime/full-verify/volume/archive db=/workspace/.runtime/full-verify/volume/state/pickup.db
+INFO:     Started server process [659]
+INFO:     Waiting for application startup.
+2026-12-07 21:53:58,276 INFO pickup.api: pickup service starting: data_dir=/workspace/.runtime/full-verify/volume test_hooks=True pid=659
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8011 (Press CTRL+C to quit)
+INFO:     127.0.0.1:43370 - "GET /healthz HTTP/1.1" 200 OK
+2026-12-07 21:53:58,397 INFO pickup.api: download handle=ph_zWJf7F1oWWgp0c15RDtoqxN4VHDd9BLL -> /workspace/.runtime/full-verify/volume/archive/external-kill/a.txt (35 bytes)
+INFO:     127.0.0.1:43380 - "GET /api/download/ph_zWJf7F1oWWgp0c15RDtoqxN4VHDd9BLL HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43384 - "GET /api/paths HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [659]

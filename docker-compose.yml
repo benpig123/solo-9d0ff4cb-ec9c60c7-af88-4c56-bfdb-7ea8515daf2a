@@ -1,0 +1,32 @@
+services:
+  pickup:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pickup-service:1.0.0
+    container_name: pickup-service
+    ports:
+      - "8000:8000"
+    environment:
+      # 持久卷内的数据根目录（与 VOLUME /data 对应）
+      PICKUP_DATA_DIR: /data
+      # 启用改名中途 SIGKILL 故障注入钩子，供中断-重启演练（生产可设为 0）
+      PICKUP_ENABLE_TEST_HOOKS: "1"
+    volumes:
+      # 本地持久卷：容器重建/重启后归档原件、句柄库与改名日志都在
+      - pickup-data:/data
+    restart: "no"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status==200 else 1)"
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+
+volumes:
+  pickup-data:
+    name: pickup-data

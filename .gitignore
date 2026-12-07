@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# 虚拟环境与本地运行时数据（持久卷的本地等价物，不入库）
+.venv/
+.runtime/
+
+# 工具缓存
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
