@@ -11,6 +11,8 @@
 | 同位置上传替换件，即使内容相同，原句柄也失效 | 每次上传都是新文件世代（新临时文件 + `os.replace` → 新 inode）；换件前把该路径所有 active 句柄置 `revoked/replaced`，旧句柄下载返回 **410 `HANDLE_REVOKED`** |
 | 改名中途进程退出，重启按盘上实际目录名提供访问 | 改名采用 `journal(prepared) → 原子 rename → DB 事务收尾`；启动 `recover()` 按盘上实际名称结算日志：新名在/旧名不在→补收尾；旧名在/新名不在→标记 aborted |
 | 仍在的原件可凭原句柄下载 | 恢复只修元数据，不动文件；句柄库与归档树都在同一持久卷，重启后句柄照常解析到原件 |
+| 临时名原件不被漏列/误删 | `.pickup-tmp-*.part` 只是命名约定、不是状态；在途上传由 `upload_jobs` 表显式登记，扫描/回扫只跳过未发布作业，**绝不按文件名过滤**。成功上传的原件即使仍带临时名，也按当前路径列出并可领柄下载 |
+| 上传中断的重启语义 | 已 `os.replace` 到目标路径（哪怕响应没返回）→ 重启补记 committed、保留原件；尚未发布 → 清残片、作业 aborted、不可列出或领柄。旧卷里能凭 audit 成功记录（inode+size）确认的 `.part` 原件保留，无凭据残片清除 |
 | Docker Compose 启动，`/docs` 演示 | 提供 `Dockerfile` + `docker-compose.yml`（命名卷 `pickup-data:/data`），FastAPI 自带 Swagger UI 于 `/docs` |
 
 ## 目录结构
@@ -21,16 +23,18 @@
 │   ├── main.py            # FastAPI 路由、错误码、/docs、门户页、崩溃钩子
 │   └── storage.py         # 持久卷布局、SQLite 句柄库、改名日志、原子上传、启动恢复
 ├── tests/
-│   └── test_storage.py    # 存储层 9 个离线单测（含两种崩溃窗口恢复）
+│   └── test_storage.py    # 存储层 16 个离线单测（含上传/改名两种崩溃窗口与旧卷兼容）
 ├── scripts/
 │   ├── e2e_check.py       # 37 项 HTTP 端到端断言（可对任意运行中的服务执行）
-│   ├── full_verify.py     # 全流程编排：自启 4 代进程 + 功能/崩溃/重启/外部 kill（63 项）
+│   ├── full_verify.py     # 全流程编排：自启 4 代进程 + 功能/改名崩溃/重启/外部 kill（63 项）
+│   ├── upload_crash_verify.py # 上传中断专项：发布前/发布后退出、旧卷 .part 原件（25 项）
 │   └── demo.sh            # 给评审用的 curl 走查脚本
 ├── docs/
 │   ├── TEST_REPORT.md     # 实测报告（环境、过程、结果、证据、余项）
 │   ├── verification-output.txt   # full_verify 最终完整输出（63/63）
+│   ├── upload-crash-output.txt   # 上传中断专项输出（25/25）
 │   ├── demo-output.txt           # demo.sh 最终 curl 实录
-│   └── unit-test-output.txt     # pytest 输出（9 passed）
+│   └── unit-test-output.txt     # pytest 输出（16 passed）
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt       # 运行时依赖（版本即实测版本）
@@ -121,6 +125,10 @@ PICKUP_ENABLE_TEST_HOOKS=1 \
 .venv/bin/python scripts/full_verify.py
 # 控制台末尾：== FULL VERIFY SUMMARY: 63 passed, 0 failed, 63 total ==
 # 完整输出：docs/verification-output.txt；结构化结果：.runtime/full-verify/summary.json
+
+# 上传中断专项（发布前/发布后退出、旧卷 .part 原件兼容，25 项）
+.venv/bin/python scripts/upload_crash_verify.py
+# == UPLOAD CRASH VERIFY: 25 passed, 0 failed, 25 total ==
 ```
 
 编排覆盖三个中断场景：
@@ -158,9 +166,10 @@ curl -s http://127.0.0.1:8000/healthz | python3 -m json.tool   # 查看 recovery
 
 ```bash
 .venv/bin/ruff check app scripts tests     # 静态检查：All checks passed
-.venv/bin/python -m pytest tests/ -q       # 9 passed
+.venv/bin/python -m pytest tests/ -q       # 16 passed
 .venv/bin/python scripts/e2e_check.py functional --base-url http://127.0.0.1:8000  # 37/37
-.venv/bin/python scripts/full_verify.py    # 63/63（含崩溃重启）
+.venv/bin/python scripts/full_verify.py    # 63/63（含改名崩溃重启）
+.venv/bin/python scripts/upload_crash_verify.py  # 25/25（含上传中断与旧卷兼容）
 ```
 
 实测细节、过程中发现并修复的双斜杠路径 bug、以及余项见 **[`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)**。
@@ -172,6 +181,18 @@ curl -s http://127.0.0.1:8000/healthz | python3 -m json.tool   # 查看 recovery
   回扫兜底。没有依赖 `xattr` 或 `open_by_handle_at`，因此在任意本地文件系统/卷上行为一致。
 - **替换即作废是显式状态机**：即使新旧字节完全相同也新生成世代并 revoke 旧句柄；
   不做内容哈希去重，避免“相同内容 = 同一身份”破坏失效语义。
+- **临时文件名不是状态，作业表才是**：`.pickup-tmp-*.part` 只是上传临时文件的命名约定。
+  每次上传在写临时文件前先向 `upload_jobs` 登记 `streaming` 作业（临时路径+目标路径），
+  `os.replace` 发布成功后置 `committed`。`GET /api/paths` 与 inode 回扫只排除
+  `streaming` 作业对应的临时文件，绝不按文件名前缀/后缀过滤——因此**成功上传的原件
+  即使在盘上仍叫 `.pickup-tmp-*.part`，也会按当前路径列出、可领句柄、可凭原句柄下载**。
+- **上传中断的重启恢复以盘上事实为准**：
+  - 目标路径已是普通文件（`os.replace` 已生效，哪怕进程没来得及回上传结果）→
+    作业补记 `committed`，原件保留，立即可按目标路径访问；
+  - 目标路径不存在（尚未发布）→ 删除临时残片、作业置 `aborted`，该上传不列出、不可领柄；
+  - **旧卷兼容**：没有 `upload_jobs` 记录的遗留 `.part` 文件，凭 `audit` 表 upload
+    成功记录的 `(inode, size)` 或 committed 目标 inode 确认身份——匹配则保留并按当前
+    路径列出（同时补登记为 committed，后续重启不再重复处理），不匹配则按残片清除。
 - **单实例、SQLite + 本地卷**：定位为值班员整理归档盘的内网取件服务；未做鉴权/TLS、
   多副本与对象存储适配；上传为单请求流式落盘（1 MiB 块），未实现分片/断点续传。
 - **本沙箱无 Docker 引擎**（无 `docker`/`dockerd`/socket、无 sudo），故 Compose 栈未在

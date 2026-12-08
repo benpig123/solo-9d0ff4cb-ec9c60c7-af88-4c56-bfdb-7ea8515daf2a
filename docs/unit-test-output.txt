@@ -1,19 +1,26 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.11.2, pytest-9.2.0, pluggy-1.7.0 -- /workspace/.venv/bin/python
+platform linux -- Python 3.11.2, pytest-9.2.0, pluggy-1.7.0 -- /usr/bin/python3
 cachedir: .pytest_cache
 rootdir: /workspace
 configfile: pyproject.toml
 plugins: anyio-4.16.0
-collecting ... collected 9 items
+collecting ... collected 16 items
 
-tests/test_storage.py::test_upload_claim_download_roundtrip PASSED       [ 11%]
-tests/test_storage.py::test_rename_keeps_handle_and_rewrites_clean_path PASSED [ 22%]
-tests/test_storage.py::test_identical_content_replacement_revokes_old_handle PASSED [ 33%]
-tests/test_storage.py::test_reupload_creates_new_inode PASSED            [ 44%]
-tests/test_storage.py::test_path_traversal_rejected PASSED               [ 55%]
-tests/test_storage.py::test_rename_validation PASSED                     [ 66%]
-tests/test_storage.py::test_recovery_finalizes_effective_rename PASSED   [ 77%]
-tests/test_storage.py::test_recovery_aborts_rename_never_on_disk PASSED  [ 88%]
+tests/test_storage.py::test_upload_claim_download_roundtrip PASSED       [  6%]
+tests/test_storage.py::test_upload_job_marked_committed_and_no_streaming_left PASSED [ 12%]
+tests/test_storage.py::test_temp_named_published_original_is_listed_and_downloadable PASSED [ 18%]
+tests/test_storage.py::test_in_flight_temp_fragment_is_hidden_and_not_claimable PASSED [ 25%]
+tests/test_storage.py::test_recovery_keeps_published_upload_after_crash_before_response PASSED [ 31%]
+tests/test_storage.py::test_recovery_removes_unpublished_fragment PASSED [ 37%]
+tests/test_storage.py::test_legacy_temp_named_original_confirmed_by_audit_is_kept PASSED [ 43%]
+tests/test_storage.py::test_legacy_unconfirmed_temp_fragment_is_removed PASSED [ 50%]
+tests/test_storage.py::test_rename_keeps_handle_and_rewrites_clean_path PASSED [ 56%]
+tests/test_storage.py::test_identical_content_replacement_revokes_old_handle PASSED [ 62%]
+tests/test_storage.py::test_reupload_creates_new_inode PASSED            [ 68%]
+tests/test_storage.py::test_path_traversal_rejected PASSED               [ 75%]
+tests/test_storage.py::test_rename_validation PASSED                     [ 81%]
+tests/test_storage.py::test_recovery_finalizes_effective_rename PASSED   [ 87%]
+tests/test_storage.py::test_recovery_aborts_rename_never_on_disk PASSED  [ 93%]
 tests/test_storage.py::test_startup_sweeps_stale_temp_files PASSED       [100%]
 
-============================== 9 passed in 0.15s ===============================
+============================== 16 passed in 0.28s ==============================

@@ -22,11 +22,18 @@
    进程在任意窗口退出后，启动时 ``recover()`` 按盘上实际生效的目录名决策：
    新名在、旧名不在 → 改名已生效，补做句柄路径收尾；旧名在、新名不在 →
    改名未落盘，journal 置 aborted；两者状态歧义则置 ambiguous 并记录。
+5. 临时文件名（``.pickup-tmp-*.part``）只是**命名约定，不是状态**：一次上传
+   成功换件后，原件在盘上的名字完全可能仍带此前缀/后缀。因此“在途上传”由
+   ``upload_jobs`` 表显式登记，路径扫描与 inode 回扫只跳过未确认的在途作业，
+   绝不按文件名过滤。启动恢复凭 upload_jobs（新卷）与 audit 成功记录（旧卷）
+   区分“已确认的原件”与“尚未发布的残片”：前者按当前路径列出、保留可下载，
+   后者一律清除。
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import posixpath
@@ -53,6 +60,12 @@ JOURNAL_DONE = "done"
 JOURNAL_ABORTED = "aborted"
 JOURNAL_AMBIGUOUS = "ambiguous"
 JOURNAL_FAILED = "failed"
+
+# 上传作业状态：streaming=临时文件在途（尚未发布到归档路径）；
+# committed=已 os.replace 到目标路径、上传成功（行保留为成功凭据，直至被
+# 同路径的下一次作业取代或被启动恢复结算后清理）。
+JOB_STREAMING = "streaming"
+JOB_COMMITTED = "committed"
 
 
 class StorageError(Exception):
@@ -156,6 +169,17 @@ class Storage:
                 );
                 CREATE INDEX IF NOT EXISTS idx_journal_state ON rename_journal(state);
 
+                CREATE TABLE IF NOT EXISTS upload_jobs (
+                    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tmp_rel      TEXT NOT NULL,
+                    target_rel   TEXT NOT NULL,
+                    state        TEXT NOT NULL,
+                    created_at   TEXT NOT NULL,
+                    updated_at   TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_upload_jobs_state ON upload_jobs(state);
+                CREATE INDEX IF NOT EXISTS idx_upload_jobs_tmp   ON upload_jobs(tmp_rel);
+
                 CREATE TABLE IF NOT EXISTS audit (
                     id      INTEGER PRIMARY KEY AUTOINCREMENT,
                     ts      TEXT NOT NULL,
@@ -174,8 +198,6 @@ class Storage:
             return self._db.execute("SELECT 1").fetchone() is not None
 
     def audit(self, action: str, **detail: Any) -> None:
-        import json
-
         with self._lock:
             self._db.execute(
                 "INSERT INTO audit(ts, action, detail) VALUES(?, ?, ?)",
@@ -210,19 +232,24 @@ class Storage:
                 top_dirs.append(child.name)
         top_dirs = sorted(top_dirs)
 
+        # 只排除“尚未发布到归档路径”的在途上传临时文件。注意：不能按文件名
+        # 前缀/后缀排除——成功上传的原件在盘上完全可能仍叫 .pickup-tmp-*.part，
+        # 那种文件是已确认的原件，必须照常列出。
+        in_flight = self._in_flight_temp_rels()
+
         files: list[dict[str, Any]] = []
         for dirpath, dirnames, filenames in os.walk(self.archive_root):
             dirnames.sort()
             filenames.sort()
             for name in filenames:
-                if name.startswith(TEMP_PREFIX):
-                    continue  # 上传中的临时分片不计入盘上路径
                 p = Path(dirpath) / name
+                rel = p.relative_to(self.archive_root).as_posix()
+                if rel in in_flight:
+                    continue  # 上传中的临时分片不计入盘上路径
                 try:
                     st = p.stat()
                 except OSError:
                     continue
-                rel = p.relative_to(self.archive_root).as_posix()
                 if prefix_norm and rel != prefix_norm and not rel.startswith(prefix_norm + "/"):
                     continue
                 files.append(
@@ -240,9 +267,36 @@ class Storage:
             "files": files,
         }
 
+    def _in_flight_temp_rels(self) -> set[str]:
+        """返回所有未确认（streaming）上传作业的临时文件相对路径集合。"""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT tmp_rel FROM upload_jobs WHERE state = ?", (JOB_STREAMING,)
+            ).fetchall()
+        return {r["tmp_rel"] for r in rows}
+
+    def _is_in_flight(self, rel_norm: str) -> bool:
+        """该相对路径是否属于尚未发布的在途上传临时文件。"""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT 1 FROM upload_jobs WHERE state = ? AND tmp_rel = ? LIMIT 1",
+                (JOB_STREAMING, rel_norm),
+            ).fetchone()
+        return row is not None
+
     # ------------------------------------------------------------------ upload
     def save_upload(self, rel: str, stream: BinaryIO) -> dict[str, Any]:
-        """把上传流原子落到 ``archive/<rel>``；同路径已有文件则先作废旧句柄再换件。"""
+        """把上传流原子落到 ``archive/<rel>``；同路径已有文件则先作废旧句柄再换件。
+
+        作业状态机（``upload_jobs`` 表）：
+
+        1. 建临时文件前先登记 ``streaming`` 作业（tmp 相对路径 + 目标相对路径），
+           该临时文件随即被路径扫描与 inode 回扫排除，不可被列出或领取句柄；
+        2. 流式写盘 + fsync；同路径换件前先作废旧句柄；``os.replace`` 原子发布；
+        3. 发布成功后把作业置 ``committed``——这是“上传成功”的持久凭据。
+           进程在任何窗口退出，启动 ``recover()`` 都能据盘上事实结算：
+           目标文件已在 → 补记 committed 并保留；只有临时残片 → 清除。
+        """
         rel_norm, target = self.resolve_path(rel)
         if target.exists() and not target.is_file():
             raise StorageError(
@@ -251,6 +305,17 @@ class Storage:
 
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.parent / f"{TEMP_PREFIX}{uuid.uuid4().hex}{TEMP_SUFFIX}"
+        tmp_rel = tmp.relative_to(self.archive_root).as_posix()
+        now = utc_now_iso()
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO upload_jobs(tmp_rel, target_rel, state, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (tmp_rel, rel_norm, JOB_STREAMING, now),
+            )
+            job_id = int(cur.lastrowid)
+            self._db.commit()
+
         sha = hashlib.sha256()
         size = 0
         try:
@@ -276,12 +341,33 @@ class Storage:
             self._fsync_dir(target.parent)
             st = target.stat()
         except StorageError:
-            self._unlink_quiet(tmp)
+            self._fail_upload_job(job_id, tmp)
             raise
         except OSError as exc:
-            self._unlink_quiet(tmp)
+            self._fail_upload_job(job_id, tmp)
             log.exception("upload failed at %s", rel_norm)
             raise StorageError("UPLOAD_FAILED", f"文件写入失败: {exc}", 500) from exc
+
+        # 发布已落盘；即使进程在这条事务前退出，重启恢复也会凭盘上目标文件补记。
+        # tmp_rel 同步为最终目标路径：若目标本身就带 .part 命名，启动清扫才能把
+        # 它识别为“已跟踪文件”，而不是需要反复确认的遗留临时文件。
+        with self._lock:
+            try:
+                self._db.execute("BEGIN IMMEDIATE")
+                self._db.execute(
+                    "UPDATE upload_jobs SET state = ?, tmp_rel = ?, updated_at = ? "
+                    "WHERE id = ?",
+                    (JOB_COMMITTED, rel_norm, utc_now_iso(), job_id),
+                )
+                # 同一路径更早的作业已被本次取代，只保留当前一条成功凭据。
+                self._db.execute(
+                    "DELETE FROM upload_jobs WHERE target_rel = ? AND id != ?",
+                    (rel_norm, job_id),
+                )
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
 
         self.audit(
             "upload",
@@ -306,6 +392,19 @@ class Storage:
             "ino": st.st_ino,
         }
 
+    def _fail_upload_job(self, job_id: int, tmp: Path) -> None:
+        """上传写盘失败：删残片并把作业置 aborted（行不再参与在途过滤）。"""
+        self._unlink_quiet(tmp)
+        with self._lock:
+            try:
+                self._db.execute(
+                    "UPDATE upload_jobs SET state = 'aborted', updated_at = ? WHERE id = ?",
+                    (utc_now_iso(), job_id),
+                )
+                self._db.commit()
+            except sqlite3.Error:
+                log.exception("failed to mark upload job %s aborted", job_id)
+
     def _revoke_path(self, rel_norm: str, *, reason: str) -> int:
         now = utc_now_iso()
         with self._lock:
@@ -324,6 +423,13 @@ class Storage:
             raise StorageError("PATH_NOT_FOUND", f"盘上找不到路径: {rel_norm}", 404)
         if not target.is_file():
             raise StorageError("PATH_IS_DIRECTORY", f"路径是目录而不是文件: {rel_norm}", 409)
+        if self._is_in_flight(rel_norm):
+            # 上传尚未发布到指定归档路径：不能领取句柄。
+            raise StorageError(
+                "UPLOAD_IN_PROGRESS",
+                f"该路径的上传尚未完成发布，暂不可领取句柄: {rel_norm}",
+                409,
+            )
         st = target.stat()
         handle = HANDLE_PREFIX + secrets.token_urlsafe(24)
         now = utc_now_iso()
@@ -411,14 +517,18 @@ class Storage:
         )
 
     def _find_by_ino(self, ino: int) -> str | None:
+        # 不能按临时文件名跳过：成功上传的原件可能仍带 .pickup-tmp-*.part 名字。
+        # 只排除未确认的在途作业残片。
+        in_flight = self._in_flight_temp_rels()
         for dirpath, _dirnames, filenames in os.walk(self.archive_root):
             for name in filenames:
-                if name.startswith(TEMP_PREFIX):
-                    continue
                 p = Path(dirpath) / name
+                rel = p.relative_to(self.archive_root).as_posix()
+                if rel in in_flight:
+                    continue
                 try:
                     if p.stat().st_ino == ino:
-                        return p.relative_to(self.archive_root).as_posix()
+                        return rel
                 except OSError:
                     continue
         return None
@@ -527,9 +637,15 @@ class Storage:
         return updated
 
     def recover(self) -> list[dict[str, Any]]:
-        """启动恢复：清扫临时文件，按盘上实际目录名结算未完成的改名日志。"""
+        """启动恢复：先结算在途上传，再结算改名日志。
+
+        顺序很重要：上传恢复先于改名恢复，保证盘上文件身份先稳定下来。
+        返回的每个 action 都带 ``kind`` 字段（``upload_recovery`` /
+        ``rename_recovery`` / ``legacy_temp_sweep``），``/healthz`` 原样透出。
+        """
         actions: list[dict[str, Any]] = []
-        self._sweep_temp_files()
+        actions.extend(self._recover_upload_jobs())
+        actions.extend(self._sweep_legacy_temp_files())
 
         with self._lock:
             rows = self._db.execute(
@@ -547,6 +663,7 @@ class Storage:
                 # 改名 syscall 已生效，只是收尾事务没做完 → 补收尾。
                 updated = self._finalize_rename(jid, old_name, new_name)
                 action = {
+                    "kind": "rename_recovery",
                     "journal_id": jid,
                     "decision": "finalized_effective_rename",
                     "old_name": old_name,
@@ -567,6 +684,7 @@ class Storage:
                     )
                     self._db.commit()
                 action = {
+                    "kind": "rename_recovery",
                     "journal_id": jid,
                     "decision": "aborted_before_rename",
                     "old_name": old_name,
@@ -585,6 +703,7 @@ class Storage:
                     )
                     self._db.commit()
                 action = {
+                    "kind": "rename_recovery",
                     "journal_id": jid,
                     "decision": "ambiguous",
                     "old_name": old_name,
@@ -600,18 +719,199 @@ class Storage:
             actions.append(action)
         return actions
 
-    def _sweep_temp_files(self) -> int:
-        removed = 0
-        for p in self.archive_root.rglob(f"{TEMP_PREFIX}*.{TEMP_SUFFIX.lstrip('.')}"):
+    def _recover_upload_jobs(self) -> list[dict[str, Any]]:
+        """结算所有未确认（streaming）的上传作业。
+
+        对每个在途作业按盘上事实决策：
+
+        - 目标路径已是普通文件 → ``os.replace`` 已生效（进程没来得及置 committed
+          或回响应就退出）：补记 committed，**原件保留**，按当前路径提供访问；
+        - 目标路径没有文件 → 上传尚未发布：删除临时残片，作业置 aborted，
+          该上传不会被列出、也不可领取句柄。
+        """
+        actions: list[dict[str, Any]] = []
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, tmp_rel, target_rel FROM upload_jobs "
+                "WHERE state = ? ORDER BY id",
+                (JOB_STREAMING,),
+            ).fetchall()
+
+        for row in rows:
+            jid = int(row["id"])
+            tmp_rel, target_rel = row["tmp_rel"], row["target_rel"]
+            tmp_path = self.archive_root / tmp_rel
+            target_path = self.archive_root / target_rel
+
+            if target_path.is_file():
+                # 发布已落盘：只补元数据，绝不动盘上原件。
+                with self._lock:
+                    self._db.execute(
+                        "UPDATE upload_jobs SET state = ?, updated_at = ? WHERE id = ?",
+                        (JOB_COMMITTED, utc_now_iso(), jid),
+                    )
+                    self._db.commit()
+                self._unlink_quiet(tmp_path)  # replace 成功后 tmp 通常已不存在
+                action = {
+                    "kind": "upload_recovery",
+                    "job_id": jid,
+                    "decision": "committed_after_restart",
+                    "path": target_rel,
+                    "kept": True,
+                }
+                log.warning(
+                    "startup recovery: upload job #%s already published at %r; "
+                    "marked committed, original kept",
+                    jid, target_rel,
+                )
+            else:
+                # 尚未发布：残片清掉，作业作废。
+                removed = self._unlink_quiet(tmp_path)
+                with self._lock:
+                    self._db.execute(
+                        "UPDATE upload_jobs SET state = 'aborted', updated_at = ? WHERE id = ?",
+                        (utc_now_iso(), jid),
+                    )
+                    self._db.commit()
+                action = {
+                    "kind": "upload_recovery",
+                    "job_id": jid,
+                    "decision": "aborted_unpublished",
+                    "path": target_rel,
+                    "tmp_rel": tmp_rel,
+                    "fragment_removed": removed,
+                }
+                log.warning(
+                    "startup recovery: upload job #%s never published to %r; "
+                    "temp fragment removed (existed=%s)",
+                    jid, target_rel, removed,
+                )
+            actions.append(action)
+        return actions
+
+    def _sweep_legacy_temp_files(self) -> list[dict[str, Any]]:
+        """兼容旧卷：处理没有 upload_jobs 记录的 ``.pickup-tmp-*.part`` 文件。
+
+        旧版本只凭文件名前缀把临时文件排除在列表之外，并在重启时无条件删除——
+        会误删“上传成功但原件仍带临时名”的文件。这里以**成功上传记录**为凭据：
+
+        - 文件 (inode, size) 与某条 upload 审计记录一致，或 inode 与已 committed
+          作业的目标文件一致 → 是已确认的原件，保留并按当前路径列出/可领句柄；
+        - 否则是未发布残片，删除。
+
+        用 inode+size 双重匹配而不是只看路径：原件可能已被改名/移动，记录中的
+        路径在盘上已不存在，但文件身份（inode）不变；size 同时用于降低 inode
+        复用语境下的误判。
+        """
+        legacy = [
+            p
+            for p in self.archive_root.rglob(f"{TEMP_PREFIX}*{TEMP_SUFFIX}")
+            if p.is_file()
+        ]
+        if not legacy:
+            return []
+
+        # 已被 upload_jobs 跟踪的临时文件由 _recover_upload_jobs 处理，不重复决策。
+        with self._lock:
+            tracked = {
+                r["tmp_rel"]
+                for r in self._db.execute(
+                    "SELECT tmp_rel FROM upload_jobs"
+                ).fetchall()
+            }
+        audit_identities, committed_inos = self._confirmed_upload_identities()
+
+        kept: list[str] = []
+        removed: list[str] = []
+        adopted: list[str] = []  # 首次确认、需登记为 committed 的旧卷 .part 路径
+        for p in legacy:
+            rel = p.relative_to(self.archive_root).as_posix()
+            if rel in tracked:
+                continue
             try:
+                st = p.stat()
+            except OSError:
+                self._unlink_quiet(p)
+                removed.append(rel)
+                continue
+            confirmed = (
+                (st.st_ino, st.st_size) in audit_identities
+                or st.st_ino in committed_inos
+            )
+            if confirmed:
+                # 成功上传记录可确认的原件：保留，路径扫描不再按名字跳过它。
+                kept.append(rel)
+                adopted.append(rel)
+                log.warning(
+                    "legacy temp-named file %r confirmed by successful upload record "
+                    "(ino=%s size=%s); kept and listed at its current path",
+                    rel, st.st_ino, st.st_size,
+                )
+            else:
+                self._unlink_quiet(p)
+                removed.append(rel)
+                log.info("legacy unpublished temp fragment %r removed on startup", rel)
+
+        # 首次确认的旧卷原件登记为 committed 作业（目标=当前路径），
+        # 之后重启它就属于“已跟踪文件”，不再重复触发清扫动作。
+        if adopted:
+            now = utc_now_iso()
+            with self._lock:
+                for rel in adopted:
+                    self._db.execute(
+                        "INSERT INTO upload_jobs(tmp_rel, target_rel, state, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (rel, rel, JOB_COMMITTED, now, now),
+                    )
+                self._db.commit()
+
+        if not kept and not removed:
+            return []
+        return [
+            {
+                "kind": "legacy_temp_sweep",
+                "decision": "confirmed_kept_and_fragments_removed",
+                "kept": kept,
+                "removed": removed,
+            }
+        ]
+
+    def _confirmed_upload_identities(self) -> tuple[set[tuple[int, int]], set[int]]:
+        """返回成功上传凭据：``(audit 中的 (ino, size) 集合, committed 目标 ino 集合)``。
+
+        - audit 表的 upload 记录是旧卷唯一可用的成功凭据，直接采信其中的
+          ino/size（原件改名后记录路径可能已失效，故不要求路径仍存在）；
+        - upload_jobs 中 committed 作业的目标文件若仍在盘上，采集其当前 inode。
+        """
+        audit_identities: set[tuple[int, int]] = set()
+        with self._lock:
+            audit_rows = self._db.execute(
+                "SELECT detail FROM audit WHERE action = 'upload'"
+            ).fetchall()
+            job_rows = self._db.execute(
+                "SELECT target_rel FROM upload_jobs WHERE state = ?",
+                (JOB_COMMITTED,),
+            ).fetchall()
+
+        for r in audit_rows:
+            try:
+                detail = json.loads(r["detail"])
+            except (ValueError, TypeError):
+                continue
+            ino = detail.get("ino")
+            size = detail.get("size")
+            if isinstance(ino, int) and isinstance(size, int):
+                audit_identities.add((ino, size))
+
+        committed_inos: set[int] = set()
+        for r in job_rows:
+            try:
+                p = self.archive_root / r["target_rel"]
                 if p.is_file():
-                    p.unlink()
-                    removed += 1
+                    committed_inos.add(p.stat().st_ino)
             except OSError:
                 continue
-        if removed:
-            log.info("startup sweep removed %d stale upload temp file(s)", removed)
-        return removed
+        return audit_identities, committed_inos
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -628,11 +928,15 @@ class Storage:
             os.close(fd)
 
     @staticmethod
-    def _unlink_quiet(p: Path) -> None:
+    def _unlink_quiet(p: Path) -> bool:
+        """删除文件；返回是否实际删除了一个存在的文件。"""
         try:
-            p.unlink(missing_ok=True)
+            p.unlink()
+            return True
+        except FileNotFoundError:
+            return False
         except OSError:
-            pass
+            return False
 
     @staticmethod
     def _crash_via_signal(journal_id: int, phase: str) -> None:

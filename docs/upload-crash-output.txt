@@ -1,0 +1,28 @@
+[PASS] 重启后服务健康
+  recovery = [{"kind": "upload_recovery", "job_id": 1, "decision": "aborted_unpublished", "path": "unpublished/final.bin", "tmp_rel": "unpublished/.pickup-tmp-frag.part", "fragment_removed": true}, {"kind": "upload_recovery", "job_id": 2, "decision": "committed_after_restart", "path": "published/report.txt", "kept": true}, {"kind": "legacy_temp_sweep", "decision": "confirmed_kept_and_fragments_removed", "kept": ["legacy/.pickup-tmp-legacy.part"], "removed": ["legacy/.pickup-tmp-orphan.part"]}]
+[PASS] 场景1 未发布作业重启后标记 aborted  ::  aborted
+[PASS] 场景1 残片已从盘上清除
+[PASS] 场景1 目标路径未被创建
+[PASS] 场景1 残片不在路径列表  ::  []
+[PASS] 场景1 残片路径不可领取句柄  ::  http=404
+[PASS] 场景2 已发布作业重启后补记 committed  ::  committed
+[PASS] 场景2 目标原件保留且字节完好
+[PASS] 场景2 目标路径出现在列表
+[PASS] 场景2 可按目标路径领取句柄  ::  http=200
+[PASS] 场景2 凭句柄下载内容一致  ::  http=200
+[PASS] 场景3 旧卷 .part 原件保留
+[PASS] 场景3 无凭据残片被清
+[PASS] 场景3 .part 原件按当前路径列出  ::  ['legacy/.pickup-tmp-legacy.part', 'published/report.txt']
+[PASS] 场景3 可按 .part 当前路径领新句柄  ::  http=200
+[PASS] 场景3 旧句柄仍可下载到原件  ::  http=200 bytes=31
+[PASS] 场景4 普通路径上传 200  ::  http=200
+[PASS] 场景4 .part 目标路径上传 200  ::  http=200 {'ok': True, 'path': 'smoke/.pickup-tmp-direct.part', 'top_dir': 'smoke', 'size': 36, 'sha256': '6d487dc666eb41049d0fc9be065d376bb9ad15f2cdbf8007d09d2d2b77e40cf3', 'replaced': False, 'revoked_handles': 0, 'ino': 40774095}
+[PASS] 场景4 .part 目标文件出现在路径列表  ::  ['smoke/.pickup-tmp-direct.part', 'smoke/normal.txt']
+[PASS] 场景4 .part 目标可领句柄  ::  http=200
+[PASS] 场景4 .part 目标凭句柄下载一致
+[PASS] 第二次重启健康
+[PASS] 第二次重启无新增恢复动作  ::  []
+[PASS] 二次重启后 .part 原件仍在列表
+[PASS] 二次重启后旧句柄仍可下载
+
+== UPLOAD CRASH VERIFY: 25 passed, 0 failed, 25 total ==
